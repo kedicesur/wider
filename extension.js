@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+
 const DISPOSABLES = [];
 
 class VirtualEditor {
@@ -253,7 +254,7 @@ function activate(context) {
       }
       !blk                            && 
       cnt                             && 
-      (mod === void 0 || mod === ";") && ( dix = txt.search(/(?<=\b(?:let|var|const)\s+)[\w\$](?!.*(?<=\b(?:let|var|const)\s+)[\w\$])/)
+      (mod === void 0 || mod === ";") && ( dix = txt.search(/(?<=\b(?:let|var|const)\s+)[\w${\[](?!.*(?<=\b(?:let|var|const)\s+)[\w${\[])/)
                                          , dix >= 0 && (cnt = 0)
                                          );
       cnt && pln-- && ( txt = editor.document.lineAt(pln).text
@@ -352,13 +353,42 @@ function activate(context) {
 
   function alignDeclaration(dps, pos, lst){
     let lvi;
-    const sel     = new vscode.Selection(dps.translate(0,-dps.character),pos.translate(0,1)),
+    const eqAt    = l => {
+                      if (!/^\s*(?:,\s*)?[\w${\[]/.test(l)) return -1;
+                      const s = suppressIrrelevantCharacters(l);
+                      let depth     = 0,
+                          typeColon = false;
+
+                      for (let i = 0; i < s.length; i++) {
+                        const ch = s[i],
+                              found = "([{".includes(ch) ? (depth++, undefined)
+                                                         : ")}]".includes(ch)                                ? (depth--, undefined)
+                                                                                                             :
+                                                           ch === ":" && depth === 0                         ? (typeColon = true, undefined)
+                                                                                                             :
+                                                           ch === "="                                       &&
+                                                           depth   === 0                                    &&
+                                                           !typeColon                                       &&
+                                                           !/[=!<>+\-*\/%&|^~?]/.test(s[i - 1] ?? "")       &&
+                                                           s[i + 1] !== "="                                 &&
+                                                           s[i + 1] !== ">"                                 &&
+                                                           /[\w$}\]]\s*$/.test(s.slice(0, i))               &&
+                                                           ( /\b(?:let|var|const)\b/.test(s.slice(0, i))  ||
+                                                             /^(?:,\s*)?[\[{]/.test(s.slice(0, i).trim()) ||
+                                                             /^(?:,\s*)?[\w$]+$/.test(s.slice(0, i).trim())
+                                                           )                                                 ? i
+                                                                                                             : undefined;
+
+                        if (found !== undefined) return found;
+                      }
+                      return -1;
+                    },
+          sel     = new vscode.Selection(dps.translate(0,-dps.character),pos.translate(0,1)),
           lns     = editor.document.getText(sel)
                                    .split(/\n+/),
-          pattern = /(?<=(?:let\s+|var\s+|const\s+|^\s*)\${0,1}[a-zA-Z\d\-_]+\s*)=/,
           src     = lns.join("\n"),
           sup     = suppressIrrelevantCharacters(src),
-          ixs     = lns.map(l => l.search(pattern));
+          ixs     = lns.map(eqAt);
     let baseDepth;
     const stack = [],
           closeFor = { ")": "(", "]": "[", "}": "{" };
@@ -367,7 +397,7 @@ function activate(context) {
       if (i === dps.character) baseDepth = stack.length;
       const ix = ixs[line];
       if (ix >= 0) {
-        const eq = offset + lns[line].indexOf("=", ix);
+        const eq = offset + ix;
         if (i === eq && (stack.length !== baseDepth || sup[i] !== "=")) ixs[line] = -1;
       }
       if (i === offset + lns[line].length) {
@@ -379,22 +409,23 @@ function activate(context) {
       else if (closeFor[ch] && stack[stack.length - 1] === closeFor[ch]) stack.pop();
     }
     const cols = ixs.map((ix,i) => ix < 0 ? ix : visualColumn(lns[i], ix)),
-          max               = Math.max(...cols),
-          txt               = lns.reduce((s,l,i) => ( ixs[i] >= 0 ? s.l += l.substring(0,ixs[i]) + indentationForColumn(s.d = max - cols[i]) + l.substring(ixs[i]) + "\n"
-                                                                  : s.l += indentationForColumn(s.d) + l + "\n"
-                                                    , s
-                                                    )
-                                        , { l: ""
-                                          , d: 0
-                                          }
-                                        )
-                                 .l + (lst ? ( lvi = editor.document.lineAt(dps.line)
-                                                                    .text.search(/\b(?:let|var|const)\b/)
-                                             , lvi > 0 ? indentationAt(editor.document.lineAt(dps.line).text, lvi)
-                                                       : ""
-                                             )
-                                           : indentationAt(editor.document.lineAt(dps.line).text, dps.character));
-    
+          max  = Math.max(...cols),
+          txt  = lns.reduce((s,l,i) => ( ixs[i] >= 0 ? s.l += l.substring(0,ixs[i]) + indentationForColumn(s.d = max - cols[i]) + l.substring(ixs[i]) + "\n"
+                                                     : s.l += indentationForColumn(s.d) + l + "\n"
+                                       , s
+                                       )
+                           , { l: ""
+                             , d: 0
+                             }
+                           )
+                    .l + ( lst ? ( lvi = editor.document.lineAt(dps.line)
+                                                .text.search(/\b(?:let|var|const)\b/)
+                                 , lvi > 0 ? indentationAt(editor.document.lineAt(dps.line).text, lvi)
+                                           : ""
+                                 )
+                               : indentationAt(editor.document.lineAt(dps.line).text, dps.character)
+                         );
+
     return editor.edit(eb => ( freeToFix = false
                              , eb.replace(sel,txt)
                              ));
