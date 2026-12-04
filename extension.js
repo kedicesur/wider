@@ -154,10 +154,22 @@ function activate(context) {
     return indentationForColumn(visualColumn(txt, end));
   }
 
+  const IRRELEVANT_CHARS = /(?<=[\s\(\[\{,;:=!&|?^\/])\/(?![ \t]+[\da-zA-Z_$])(?:\\.|[^\\\/\n])+\/[gimuy]{0,5}|(['"`])(?:\\.|(?!\1)[^\\])*\1|(?<![:\/])\/\/.*$/gm;
+
   function suppressIrrelevantCharacters(str){
-    return str.replace( /(?<=[\s\(\[\{,;:=!&|?^\/])\/(?![ \t]+[\da-zA-Z_$])(?:\\.|[^\\\/\n])+\/[gimuy]{0,5}|(['"`])(?:\\.|(?!\1)[\s\S])*?\1|(?<![:\/])\/\/.*$/gm
-                      , match => "_".repeat(match.length)
-                      );
+    return str.replace(IRRELEVANT_CHARS, match => "_".repeat(match.length));
+  }
+
+  // Suppression works on the given text as a whole, but the callers that read
+  // line by line can only pass a line at a time and would miss template
+  // literals spanning lines. Mask the whole document once, keeping line breaks
+  // so the result still maps to document lines.
+  function suppressedLines(){
+    const txt = editor.document.getText();
+    return txt.includes("`") ? txt.replace(IRRELEVANT_CHARS, match => match.replace(/[^\n]/g, "_"))
+                                  .split("\n")
+                             : txt.split("\n")
+                                  .map(suppressIrrelevantCharacters);
   }
 
   function offsetOfRightPair(txt, pos){
@@ -176,22 +188,24 @@ function activate(context) {
                : cix;
   }
 
-  function bypassObject(pos){
+  function bypassObject(pos, mlns){
     const [UPSTR,DNSTR] = ["}", "{"];
     let pln = pos.line,
         pch = pos.character,
         cnt = 1,
-        txt = editor.document.lineAt(pln).text.substring(0,pch);
+        txt;
+
+    mlns = mlns ?? suppressedLines();
+    txt  = (mlns[pln] ?? "").substring(0,pch);
 
     while(cnt && pln >= 0){
-      txt = suppressIrrelevantCharacters(txt);
       while(cnt && pch-- > 0){
         DNSTR.includes(txt[pch]) ? cnt--
                                  :
         UPSTR.includes(txt[pch]) ? cnt++
                                  : void 0;
       }
-      cnt && pln-- && ( txt = editor.document.lineAt(pln).text
+      cnt && pln-- && ( txt = mlns[pln] ?? ""
                       , pch = txt.length
                       );
     }
@@ -315,19 +329,16 @@ function activate(context) {
         val,
         txt,
         bps;
-    
-      // Start at 0, will become 1 when we hit the typed colon
+    const mlns = suppressedLines();
 
     while(pln >= 0 && !done){
-      txt = suppressIrrelevantCharacters(editor.document.lineAt(pln).text);
-      
-      // On the starting line, we want to include the colon at pos.character in our search
-      // On subsequent lines, we search the entire line from the end
+      txt = mlns[pln] ?? "";
+
       while(pch >= 0 && !done) {
-        txt[pch] === "}" ? ( bps = bypassObject(new vscode.Position(pln, pch))
+        txt[pch] === "}" ? ( bps = bypassObject(new vscode.Position(pln, pch), mlns)
                            , !bps.isEqual(new vscode.Position(pln, pch)) && ( pln = bps.line
                                                                             , pch = bps.character
-                                                                            , txt = suppressIrrelevantCharacters(editor.document.lineAt(pln).text)
+                                                                            , txt = mlns[pln] ?? ""
                                                                             )
                            )
                          :
@@ -346,7 +357,7 @@ function activate(context) {
         pch--;
       }
       !done && ( pln--
-               , pln >= 0 && ( txt = suppressIrrelevantCharacters(editor.document.lineAt(pln).text)
+               , pln >= 0 && ( txt = mlns[pln] ?? ""
                              , pch = txt.length - 1
                              )
                );
