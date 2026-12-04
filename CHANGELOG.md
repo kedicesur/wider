@@ -558,3 +558,13 @@ Date:   Sun Nov 29 12:06:02 2026 +0300
          definition and update version to 0.4.17 in
          package.json
     ver: v0.4.17
+_________________________________________________
+Author: Ömer Kaşdarma <omer.kasdarma@gmail.com>
+Date:   Sat Dec 5 02:22:41 2026 +0300
+
+    fix: enhance suppression of irrelevant characters
+         especially when there are multiline template
+         literals those contain ternary or object specific
+         characters and improve line handling in activate
+         function.
+    ver: v0.4.18
